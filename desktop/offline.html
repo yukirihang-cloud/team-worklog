@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>离线记录 · 组务</title>
+  <link rel="stylesheet" href="offline.css">
+  <script src="offline.js" defer></script>
+</head>
+<body>
+  <main>
+    <header>
+      <div><p class="eyebrow">组务 · 工作统计 <small id="client-version"></small></p><h1>离线记录</h1><p id="account"></p></div>
+      <div class="actions"><button id="compact-toggle" hidden>桌面小窗</button><button id="online">返回在线</button><button id="sync" class="primary">一键同步</button></div>
+    </header>
+    <div class="notice" role="status" id="notice">离线任务保存在本地。汇总主机上线后，可一键同步。同步前会暂停正在计时的任务。</div>
+    <div id="feedback" role="status" hidden></div>
+    <section class="panel">
+      <div class="section-title"><h2>本地任务 <span id="pending"></span></h2>
+        <div class="actions"><button id="manual">手动补录</button><button id="begin" class="primary">新建计时任务</button></div>
+      </div>
+      <div id="task-list"></div>
+    </section>
+  </main>
+  <dialog id="editor" aria-labelledby="editor-title">
+    <form id="edit-form">
+      <h2 id="editor-title">记录任务</h2>
+      <div id="editor-body">
+        <label>任务名称<input name="title" required maxlength="100"></label>
+        <label>工作分类<select name="categoryId" required></select></label>
+        <label id="mode-field">记录方式<select name="mode"><option value="time">起止时间</option><option value="share">手填占比</option></select></label>
+        <div id="fields"></div>
+        <label>工作内容<textarea name="notes" rows="3" maxlength="4000"></textarea></label>
+        <label class="upload">添加截图，也可直接粘贴<input id="files" type="file" accept="image/png,image/jpeg,image/webp" multiple></label>
+        <div id="attachments"></div>
+        <div id="edit-error" role="alert" hidden></div>
+      </div>
+      <div class="actions form-actions"><button id="cancel" type="button">取消</button><button id="save" class="primary">保存记录</button></div>
+    </form>
+  </dialog>
+</body>
+</html>

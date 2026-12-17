@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>连接汇总主机 · 组务</title>
+  <link rel="stylesheet" href="connection.css">
+  <script src="connection.js" defer></script>
+</head>
+<body>
+  <main>
+    <div class="mark" aria-hidden="true">组</div>
+    <h1>连接汇总主机</h1>
+    <p>输入组长提供的办公室汇总主机地址。汇总主机本机可以保留下面的默认地址。</p>
+    <p id="client-version" class="client-version"></p>
+    <form>
+      <label for="mode">连接方式</label>
+      <select id="mode"><option value="remote">连接办公室内网</option><option value="cloud">连接云端（HTTPS）</option></select>
+      <label for="server">汇总主机地址</label>
+      <input id="server" type="url" required autocomplete="off" autofocus>
+      <div id="error" role="alert" hidden></div>
+      <button>连接并打开</button>
+    </form>
+  </main>
+</body>
+</html>

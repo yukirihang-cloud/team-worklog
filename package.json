@@ -1,0 +1,93 @@
+{
+  "name": "team-worklog",
+  "version": "1.4.2",
+  "private": true,
+  "type": "module",
+  "description": "小组工作记录与统计",
+  "author": "Team Worklog",
+  "main": "desktop/main.cjs",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "dev": "vite --host 127.0.0.1",
+    "build": "tsc --noEmit && vite build && node scripts/build-server.mjs",
+    "start": "node dist-server/index.cjs",
+    "desktop": "electron .",
+    "test": "npm run build && node --test tests/*.test.mjs",
+    "package:windows": "npm run build && node scripts/package-windows.mjs",
+    "package:mac": "node scripts/package-mac.mjs"
+  },
+  "dependencies": {
+    "echarts": "^6.0.0",
+    "express": "^5.2.1",
+    "express-rate-limit": "^8.2.1",
+    "image-size": "^2.3.0",
+    "lucide-react": "^0.562.0",
+    "multer": "^2.0.2",
+    "pngjs": "^7.0.0",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "webp-wasm": "^1.0.6",
+    "write-excel-file": "4.1.1",
+    "ws": "^8.23.2",
+    "zod": "^4.3.5"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.6",
+    "@types/multer": "^2.0.0",
+    "@types/node": "^24.10.0",
+    "@types/pngjs": "^6.0.5",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "@types/ws": "^8.18.2",
+    "@vitejs/plugin-react": "^5.1.2",
+    "electron": "^42.0.0",
+    "electron-builder": "^26.0.12",
+    "esbuild": "^0.25.0",
+    "fflate": "^0.8.4",
+    "node-forge": "^1.4.5",
+    "playwright": "^1.66.0",
+    "typescript": "^5.9.3",
+    "vite": "^7.3.1"
+  },
+  "build": {
+    "appId": "local.team.worklog",
+    "productName": "Team Worklog",
+    "directories": {
+      "output": "release",
+      "buildResources": "desktop"
+    },
+    "files": [
+      "desktop/**/*",
+      "package.json",
+      "!node_modules/**"
+    ],
+    "win": {
+      "target": [
+        "nsis"
+      ],
+      "icon": "desktop/worklog.ico",
+      "signExecutable": false
+    },
+    "mac": {
+      "target": ["dmg"],
+      "category": "public.app-category.productivity",
+      "hardenedRuntime": true,
+      "notarize": true,
+      "artifactName": "TeamWorklog-Client-${version}-mac-${arch}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "installerLanguages": [
+        "zh_CN"
+      ],
+      "shortcutName": "组务工作统计",
+      "installerIcon": "desktop/worklog.ico",
+      "uninstallerIcon": "desktop/worklog.ico",
+      "allowToChangeInstallationDirectory": true
+    },
+    "artifactName": "TeamWorklog-Client-${version}-${arch}.${ext}"
+  }
+}

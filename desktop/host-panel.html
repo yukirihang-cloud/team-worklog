@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'">
+  <title>汇总主机管理 · 组务</title>
+  <link rel="stylesheet" href="connection.css">
+  <link rel="stylesheet" href="host-panel.css">
+  <script src="host-panel.js" defer></script>
+</head>
+<body>
+  <main>
+    <div class="mark" aria-hidden="true">组</div>
+    <h1>汇总主机管理</h1>
+    <div id="feedback" role="status"></div>
+    <form id="enroll">
+      <p>请先连接这台电脑正在运行的汇总主机，并用组长账号登录，再选定原来的主机目录。</p>
+      <label for="directory">主机目录</label>
+      <div class="field-row"><input id="directory" required><button id="choose" type="button" class="secondary">选择目录</button></div>
+      <label for="data-dir">自定义数据目录（选填）</label>
+      <input id="data-dir" placeholder="默认使用主机目录下的 data">
+      <button>启用本机汇总</button>
+    </form>
+    <section id="controls" hidden>
+      <dl>
+        <dt>状态</dt><dd id="host-status"></dd>
+        <dt>版本</dt><dd id="host-version"></dd>
+        <dt>本机连接地址</dt><dd id="host-address"></dd>
+        <dt>主机目录</dt><dd id="host-directory"></dd>
+        <dt>启动日志</dt><dd id="host-log"></dd>
+      </dl>
+      <p id="host-note"></p>
+      <div class="buttons">
+        <button id="start">启动汇总</button>
+        <button id="stop" class="secondary">停止汇总</button>
+        <button id="repair" class="secondary">一键修复</button>
+        <button id="connect" class="secondary">打开在线工作台</button>
+      </div>
+      <form id="binding">
+        <div class="field-row">
+          <div><label for="host">绑定地址</label><select id="host" required></select></div>
+          <div><label for="port">端口</label><input id="port" type="number" min="1" max="65535" required></div>
+        </div>
+        <p>变更后，请把新的连接地址告知组员。若有尚未上传的离线记录，请先同步。</p>
+        <button class="secondary">应用绑定设置</button>
+      </form>
+    </section>
+  </main>
+</body>
+</html>
