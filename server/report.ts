@@ -1,4 +1,23 @@
-import { addDays, dayStart, type DayRow, type Report, type ReportGroup, type WorkRecord } from '../src/model';
+import { addDays, dayStart, type DayRow, type ReportPerson, type Report, type ReportGroup, type WorkRecord } from '../src/model';
+
+export function summarizeMembers(report: Report, people: ReportPerson[], records: WorkRecord[]) {
+  const totals = new Map(people.map(person => [person.id, {
+    person, dates: new Set<string>(), tasks: new Set<number>(), seconds: 0, pending: 0,
+  }]));
+  for (const row of report.rows) {
+    if (row.recordId === null) continue;
+    const item = totals.get(row.userId)!;
+    item.dates.add(row.date);
+    item.tasks.add(row.recordId);
+    item.seconds += row.seconds;
+  }
+  for (const record of records) {
+    if (record.segments.some(segment => segment.end_ms === null)) totals.get(record.user_id)!.pending++;
+  }
+  return [...totals.values()].map(({ person, dates, tasks, seconds, pending }) => ({
+    ...person, days: dates.size, tasks: tasks.size, seconds, pending,
+  }));
+}
 
 export function makeReport(records: WorkRecord[], from: string, to: string): Report {
   const byPersonDay = new Map<string, DayRow[]>();

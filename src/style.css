@@ -305,3 +305,8 @@ fieldset label > input:not([type="checkbox"]):not([type="radio"]), fieldset labe
   .auth-graphic, .auth-glyph { display: none; }
   .field-pair { grid-template-columns: 1fr; }
 }
+
+.segments[aria-label="组长设置分区"] { flex-wrap: wrap; max-width: 100%; }
+.member-summary { margin-bottom: 18px; }
+.member-summary .table-scroll { max-height: 320px; }
+.member-summary th[scope="row"] { text-align: left; background: inherit; color: inherit; }

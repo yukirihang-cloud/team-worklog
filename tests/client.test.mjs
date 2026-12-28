@@ -478,6 +478,15 @@ test('界面验收任务编辑、截图、三种报表和导出', { timeout: 120
 
     phase = '组长添加工作分类';
     await manager.getByRole('button', { name: '组长设置' }).click();
+    await manager.getByRole('button', { name: '小组管理' }).click();
+    await manager.getByRole('button', { name: '创建小组' }).click();
+    const group = manager.getByRole('dialog', { name: '创建小组' });
+    await group.getByLabel('小组名称').fill('研发组');
+    await group.getByLabel('组长姓名').fill('研发组长');
+    await group.getByLabel('组长登录账号').fill('devleader');
+    await group.getByLabel('组长初始密码').fill(PASSWORD);
+    await group.getByRole('button', { name: '创建小组' }).click();
+    await manager.getByRole('cell', { name: '研发组', exact: true }).waitFor();
     await manager.getByRole('button', { name: '工作分类' }).click();
     await manager.getByRole('button', { name: '添加分类' }).click();
     const category = manager.getByRole('dialog', { name: '添加工作分类' });

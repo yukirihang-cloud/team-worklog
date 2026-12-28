@@ -245,7 +245,7 @@ ipcMain.handle('host:action', offlineAction(fromHostPanel, async (operation, bin
   catch (error) {
     if (error.status !== 0 && error.status !== 401) throw error;
   }
-  if (account?.role === 'member') throw Error('组员账号无法管理本机汇总。');
+  if (account && !account.is_admin) throw Error('仅系统管理员可管理本机汇总。');
   const result = await localHost.update(operation, binding);
   if (result.address && connectionMode === 'local') await persistLocalRoute(result.address);
   return result;

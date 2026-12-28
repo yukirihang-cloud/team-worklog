@@ -138,7 +138,7 @@ export function ReportsPage({ person, people, notify }: { person: Person; people
         throw new Error(payload.error || '导出失败，请检查连接或重新登录');
       }
       const link = URL.createObjectURL(await response.blob());
-      download(link, scope + periods[period] + '_' + report.from + (includeImages ? '_带截图' : '') + '.xlsx');
+      download(link, person.team_name + '_' + scope + periods[period] + '_' + report.from + (includeImages ? '_带截图' : '') + '.xlsx');
       setTimeout(() => URL.revokeObjectURL(link), 15000);
       notify('已生成 Excel 报表');
       setExportOptions(false);
@@ -159,7 +159,7 @@ export function ReportsPage({ person, people, notify }: { person: Person; people
   }
 
   return <>
-    <header className="page-head"><div><div className="page-kicker">数据分析</div><h1>统计报表</h1><p>按日期和成员查看工作内容分布。</p></div>
+    <header className="page-head"><div><div className="page-kicker">{person.team_name} · 数据分析</div><h1>统计报表</h1><p>按日期和成员查看工作内容分布。</p></div>
       <div className="head-actions">
         {view !== 'table' && <button className="button secondary" disabled={!report?.groups.length} onClick={png}><ImageDown size={17} />导出 PNG</button>}
         <button className="button primary" disabled={exporting || !report} onClick={() => { setError(''); setExportOptions(true); }}><Download size={17} />导出 Excel</button>
@@ -198,6 +198,17 @@ export function ReportsPage({ person, people, notify }: { person: Person; people
       <div className="metric"><span className="metric-icon green"><Users size={19} /></span><div><span>有记录人数</span><strong>{report?.people ?? '—'}<small> 人</small></strong></div></div>
       <div className="metric"><span className="metric-icon violet"><CalendarDays size={19} /></span><div><span>有记录成员日</span><strong>{report?.days ?? '—'}<small> 天</small></strong></div></div>
     </section>
+    {report?.members && <section className="panel member-summary">
+      <div className="panel-heading"><h2>成员统计</h2></div>
+      <div className="table-scroll"><table className="data-table">
+        <thead><tr><th>成员</th><th>有记录天数</th><th>任务数</th><th>实际工时</th><th>未结束计时</th><th>操作</th></tr></thead>
+        <tbody>{report.members.map(item => <tr key={item.id}>
+          <th scope="row">{item.name}{item.enabled ? '' : '（停用）'}</th>
+          <td>{item.days}</td><td>{item.tasks}</td><td>{duration(item.seconds)}</td><td>{item.pending}</td>
+          <td><button className="link-button" onClick={() => setMember(String(item.id))}>查看个人</button></td>
+        </tr>)}</tbody>
+      </table></div>
+    </section>}
     <section className="panel">
       <div className="panel-heading"><div><h2>工作占比</h2><p>按成员的每个有记录日等权计算{report?.pending ? ' · ' + report.pending + ' 项计时尚未结束' : ''}</p></div>
         <div className="segments view-tabs" aria-label="报表视图">

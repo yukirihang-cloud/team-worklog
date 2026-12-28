@@ -2,7 +2,10 @@ export type Role = 'manager' | 'member';
 export type Mode = 'time' | 'share';
 export type Period = 'day' | 'week' | 'month';
 
-export interface Person { id: number; username: string; name: string; role: Role; enabled: number; view_all_reports?: number }
+export interface Person {
+  id: number; username: string; name: string; role: Role; enabled: number; view_all_reports?: number;
+  team_id: number; team_name: string; is_admin: number;
+}
 export type ReportPerson = Pick<Person, 'id' | 'name' | 'enabled'>;
 export function canViewTeam(person: Person) { return person.role === 'manager' || Boolean(person.view_all_reports); }
 export interface Category { id: number; name: string; color: string; enabled: number }
@@ -59,6 +62,7 @@ export interface ReportGroup {
 }
 
 export interface Report {
+  members?: (ReportPerson & { days: number; tasks: number; seconds: number; pending: number })[];
   from: string;
   to: string;
   days: number;

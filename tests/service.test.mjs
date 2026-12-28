@@ -14,7 +14,7 @@ import WebSocket from 'ws';
 import webp from 'webp-wasm';
 import release from '../package.json' with { type: 'json' };
 import { addDays, dayKey, dayStart } from '../src/model.ts';
-import { environment, PASSWORD, PNG, record, team } from './harness.mjs';
+import { environment, PASSWORD, PNG, record, session, team } from './harness.mjs';
 import { updateLeader } from '../scripts/manage-leader.cjs';
 
 test('重复启动识别已运行的组务，其他服务占用端口时报告冲突', { timeout: 15000 }, async t => {
@@ -145,7 +145,7 @@ test('暂停、续时和切换按实际计时段汇总', { timeout: 30000 }, asy
   const { firstSession, secondSession } = await team(env, await env.up());
   const post = body => ({ method: 'POST', body });
   const version = await firstSession('/version');
-  assert.deepEqual([version.version, version.apiVersion, version.minimumDesktopVersion], [release.version, 3, '1.0.0']);
+  assert.deepEqual([version.version, version.apiVersion, version.minimumDesktopVersion], [release.version, 4, '1.0.0']);
   const task = await firstSession('/timer/start', post(record('可续时任务')), 201);
   const images = new FormData();
   images.append('images', new Blob([PNG], { type: 'image/png' }), '续时截图.png');
@@ -288,4 +288,82 @@ test('三账号权限、跨日计时、报表口径和 SQLite 备份恢复', { t
   assert.equal(restored.days, week.days);
   assert.equal(restored.seconds, week.seconds);
   assert.deepEqual(await manager('/screenshots/' + shot.id), PNG);
+});
+
+test('小组独立管理，统计、离线补录、截图和导出均受小组边界限制', async t => {
+  const env = await environment(t);
+  const { manager, first, firstSession } = await team(env, await env.up());
+  const post = body => ({ method: 'POST', body });
+  const leader = { name: '设计组长', username: 'designlead', password: PASSWORD };
+  const group = await manager('/teams', post({ name: '设计组', leader }), 201);
+  await manager('/teams', post({ name: '测试组', leader }), 409);
+  assert.equal((await manager('/teams')).length, 2);
+  const design = session(env);
+  await design('/login', post(leader));
+  await design('/teams', undefined, 403);
+  await design('/host-info', undefined, 403);
+  await design('/teams', post({ name: '测试组', leader }), 403);
+  const user = { username: 'artist', name: '美术小王', password: PASSWORD };
+  const artist = await design('/people', post({ ...user, viewAllReports: true, team_id: 1, role: 'manager' }), 201);
+  assert.equal(artist.team_id, group.id);
+  assert.equal(artist.role, 'member');
+  const member = session(env);
+  await member('/login', post(user));
+  assert.equal((await design('/people')).length, 2);
+  assert.equal((await manager('/people')).length, 3);
+  await design('/people/' + first.id, { method: 'PATCH', body: { name: '修改', enabled: false } }, 404);
+  const category = (await design('/categories'))[0];
+  assert.notEqual(category.id, 1);
+  await design('/categories/1', { method: 'PUT', body: { name: '跨组', color: category.color, enabled: true } }, 404);
+  const day = dayKey();
+  const share = { ...record('内部绘图', category.id, '内部描述'), mode: 'share', day, shareBp: 8000 };
+  await firstSession('/records', post(share), 400);
+  const body = new FormData();
+  body.append('entry', JSON.stringify({ id: randomUUID(), ownerId: first.id, record: share }));
+  await firstSession('/offline/sync', post(body), 400);
+  const task = await member('/records', post(share), 201);
+  const images = new FormData();
+  images.append('images', new Blob([PNG], { type: 'image/png' }), '内部.png');
+  const detail = await member('/records/' + task.id + '/screenshots', post(images));
+  await manager('/records/' + task.id, undefined, 404);
+  await manager('/screenshots/' + detail.screenshots[0].id, undefined, 404);
+  await firstSession('/records', post({ ...share, categoryId: 1, title: '外组项目', notes: '' }), 201);
+  for (const period of ['day', 'week', 'month']) {
+    const query = '?period=' + period + '&date=' + day + '&member=';
+    await manager('/reports' + query + artist.id, undefined, 404);
+    await design('/reports/export' + query + first.id, undefined, 404);
+    for (const viewer of [design, member]) {
+      const report = await viewer('/reports' + query + 'all');
+      assert.deepEqual(report.rows.map(row => row.title).sort(), ['内部绘图','未分配'].sort());
+      assert.deepEqual(report.members.map(item => [item.name,item.tasks,item.days]), [['设计组长',0,0],['美术小王',1,1]]);
+    }
+    const other = await manager('/reports' + query + 'all');
+    assert.equal(other.members.length, 3);
+    assert.ok(other.rows.every(row => row.userId === first.id));
+    const zip = unzipSync(await manager('/reports/export' + query + 'all&images=1'));
+    assert.ok(!Object.keys(zip).some(path => path.startsWith('xl/media/')));
+    const xml = Object.keys(zip).filter(k => k.endsWith('.xml')).map(k => strFromU8(zip[k])).join('');
+    assert.match(xml, /成员统计/);
+    assert.doesNotMatch(xml, /内部绘图|美术小王|内部描述/);
+  }
+});
+
+test('旧版升级保留原账号、分类和任务，自动备份且重启可重复', async t => {
+  const env = await environment(t);
+  const { manager, firstSession } = await team(env, await env.up());
+  const task = await firstSession('/records', { method: 'POST', body: {
+    ...record('升级前任务'), mode: 'share', day: dayKey(), shareBp: 10000,
+  } }, 201);
+  await env.down();
+  const db = new DatabaseSync(join(env.data, 'worklog.sqlite'));
+  try {
+    db.exec("PRAGMA foreign_keys=OFF; BEGIN; DROP INDEX people_team; ALTER TABLE people DROP COLUMN is_admin; ALTER TABLE people DROP COLUMN team_id; CREATE TABLE old_categories(id INTEGER PRIMARY KEY,name TEXT UNIQUE NOT NULL,color TEXT NOT NULL,enabled INTEGER NOT NULL DEFAULT 1); INSERT INTO old_categories SELECT id,name,color,enabled FROM categories; DROP TABLE categories; ALTER TABLE old_categories RENAME TO categories; DROP TABLE teams; PRAGMA user_version=1; COMMIT");
+  } finally { db.close(); }
+  for (let i=0;i<2;i++) {
+    await env.up();
+    assert.equal((await manager('/teams'))[0].members,2);
+    assert.equal((await manager('/records/' + task.id)).title, '升级前任务');
+    await env.down();
+  }
+  assert.equal((await readdir(join(env.data,'backups'))).filter(name=>name.startsWith('before-teams-')).length,1);
 });

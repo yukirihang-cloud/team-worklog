@@ -47,9 +47,10 @@ async function imagesSheet(shots: ReportImage[]) {
   return { sheet: '工作截图', data, images, columns: columns([15, 17, 20, 32, 29, 64]), stickyRowsCount: 1 };
 }
 
-export async function exportReport(report: Report, screenshots?: ReportImage[]) {
+export async function exportReport(report: Report, screenshots?: ReportImage[], teamName?: string) {
   const overview: SheetData = [
     header(['报表信息', '数值']),
+    ...(teamName ? [['所属小组', teamName]] : []),
     ['起始日期', report.from], ['结束日期', report.to],
     ['有记录人数', report.people], ['有记录成员日', report.days],
     ['实际记录工时（小时）', hours(report.seconds)], ['当前未结束的计时', report.pending],
@@ -68,10 +69,15 @@ export async function exportReport(report: Report, screenshots?: ReportImage[]) 
     records.push([row.date, row.person, row.category, row.title, { value: row.notes, wrap: true }, row.source, hours(row.seconds), proportion(row.proportion)]);
   }
 
+  const members: SheetData = [header(['成员', '状态', '有记录天数', '任务数', '实际工时（小时）', '未结束计时'])];
+  for (const item of report.members ?? []) {
+    members.push([item.name, item.enabled ? '启用' : '停用', item.days, item.tasks, hours(item.seconds), item.pending]);
+  }
   return Buffer.from(await writeExcelFile([
     { sheet: '报表信息', data: overview, columns: columns([28, 22]) },
     { sheet: '分类汇总', data: summary, columns: columns([22, 32, 23, 18]), stickyRowsCount: 1 },
     { sheet: '成员任务明细', data: records, columns: columns([16, 18, 18, 30, 45, 16, 23, 18]), stickyRowsCount: 1 },
     ...(screenshots === undefined ? [] : [await imagesSheet(screenshots)]),
+    ...(report.members ? [{ sheet: '成员统计', data: members, columns: columns([22, 12, 16, 12, 22, 18]), stickyRowsCount: 1 }] : []),
   ]).toBuffer());
 }

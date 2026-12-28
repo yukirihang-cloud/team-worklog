@@ -101,14 +101,59 @@ transaction(() => {
 
 export const instanceId = String(db.prepare("SELECT value FROM service_metadata WHERE key='instance_id'").get()?.value);
 
+if (Number(db.prepare('PRAGMA user_version').get()?.user_version) < 2) {
+  if (db.prepare('SELECT 1 FROM people LIMIT 1').get()) {
+    snapshot('before-teams-' + new Date().toISOString().replace(/[:.]/g, '-') + '.sqlite');
+  }
+  // SQLite 的分类名称原来全库唯一。重建时保留主键和记录引用。
+  db.exec('PRAGMA foreign_keys=OFF');
+  try {
+    transaction(() => {
+      if (Number(db.prepare('PRAGMA user_version').get()?.user_version) >= 2) return;
+      // 数据库从早期计时格式恢复时，检查小组表是否已经完成迁移。
+      if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='teams'").get()) {
+        if (!db.prepare('PRAGMA table_info(people)').all().some(column => column.name === 'team_id') ||
+            !db.prepare('PRAGMA table_info(categories)').all().some(column => column.name === 'team_id') ||
+            !db.prepare('PRAGMA table_info(people)').all().some(column => column.name === 'is_admin')) {
+          throw Error('小组表结构不完整，请核对备份。');
+        }
+        db.exec('PRAGMA user_version=2');
+        return;
+      }
+      db.exec(`
+        CREATE TABLE teams (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE);
+        INSERT INTO teams VALUES(1,'默认小组');
+        ALTER TABLE people ADD COLUMN team_id INTEGER NOT NULL DEFAULT 1 REFERENCES teams(id);
+        ALTER TABLE people ADD COLUMN is_admin INTEGER NOT NULL DEFAULT 0 CHECK(is_admin IN (0,1));
+        UPDATE people SET is_admin=1 WHERE id=(SELECT min(id) FROM people WHERE role='manager');
+        CREATE INDEX people_team ON people(team_id,enabled,id);
+        CREATE TABLE team_categories (
+          id INTEGER PRIMARY KEY, team_id INTEGER NOT NULL REFERENCES teams(id),
+          name TEXT NOT NULL, color TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1,
+          UNIQUE(team_id,name)
+        );
+        INSERT INTO team_categories SELECT id,1,name,color,enabled FROM categories;
+        DROP TABLE categories;
+        ALTER TABLE team_categories RENAME TO categories;
+        PRAGMA user_version=2;
+      `);
+      if (db.prepare('PRAGMA foreign_key_check').get()) throw Error('小组升级时发现无效数据关联，已撤销此次升级。');
+    });
+  } finally { db.exec('PRAGMA foreign_keys=ON'); }
+}
+
+export function seedCategories(teamId: number) {
+  const insert = db.prepare('INSERT INTO categories (team_id,name,color) VALUES (?,?,?)');
+  ['项目交付', '沟通协作', '日常运营', '学习研究', '其他'].forEach((name, index) => insert.run(teamId, name, colors[index]));
+}
+
 transaction(() => {
-  if (db.prepare('SELECT 1 FROM categories LIMIT 1').get()) return;
-  const insert = db.prepare('INSERT INTO categories (name,color) VALUES (?,?)');
-  ['项目交付', '沟通协作', '日常运营', '学习研究', '其他'].forEach((name, index) => insert.run(name, colors[index]));
+  if (!db.prepare('SELECT 1 FROM categories WHERE team_id=1 LIMIT 1').get()) seedCategories(1);
 });
 
 export function getPerson(id: number) {
-  return db.prepare('SELECT id, username, name, role, enabled, view_all_reports FROM people WHERE id=?').get(id) as unknown as Person | undefined;
+  return db.prepare(`SELECT p.id, p.username, p.name, p.role, p.enabled, p.view_all_reports, p.is_admin,
+    p.team_id, t.name AS team_name FROM people p JOIN teams t ON t.id=p.team_id WHERE p.id=?`).get(id) as unknown as Person | undefined;
 }
 
 const selectRecord = `SELECT r.*, p.name AS person, c.name AS category, c.color
@@ -149,20 +194,20 @@ export function closeSegment(record: WorkRecord, end: number, pause: boolean) {
   db.prepare('DELETE FROM timer_presence WHERE record_id=?').run(record.id);
 }
 
-export function recordsInRange(from: string, to: string, userId?: number) {
+export function recordsInRange(from: string, to: string, teamId: number, userId?: number) {
   const records = db.prepare(selectRecord + ` WHERE
     ((r.mode='share' AND r.day BETWEEN ? AND ?) OR
     EXISTS (SELECT 1 FROM time_segments s WHERE s.record_id=r.id
       AND s.start_ms < ? AND (s.end_ms IS NULL OR s.end_ms > ?)))
-    AND (? IS NULL OR r.user_id=?)
+    AND p.team_id=? AND (? IS NULL OR r.user_id=?)
     ORDER BY COALESCE(r.start_ms,0) DESC, r.id DESC`).all(
-      from, to, dayStart(addDays(to, 1)), dayStart(from), userId ?? null, userId ?? null,
+      from, to, dayStart(addDays(to, 1)), dayStart(from), teamId, userId ?? null, userId ?? null,
     ) as unknown as WorkRecord[];
   return records.map(withSegments);
 }
 
-export function validateCategory(id: number, current?: number) {
-  if (id !== current && !db.prepare('SELECT 1 FROM categories WHERE id=? AND enabled=1').get(id)) {
+export function validateCategory(id: number, userId: number, current?: number) {
+  if (id !== current && !db.prepare('SELECT 1 FROM categories c JOIN people p ON p.team_id=c.team_id WHERE c.id=? AND p.id=? AND c.enabled=1').get(id, userId)) {
     throw new RequestError(400, '请选择启用的分类');
   }
 }

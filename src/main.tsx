@@ -54,7 +54,7 @@ function Login({ setup, signIn }: { setup: boolean; signIn: (person: Person) => 
       <div className="auth-intro">
         <div className="auth-glyph"><ChartNoAxesCombined size={49} strokeWidth={1.7} /></div>
         <h1>小组工作统计</h1>
-        <p>记录任务和工时，查看个人与全组的工作占比。</p>
+        <p>各小组独立记录工作，按成员查看工时与任务占比。</p>
         <div className="auth-graphic" aria-hidden="true">
           <div><i /><span /><i /></div><div><i /><span /><i /></div><div><i /><span /><i /></div>
         </div>
@@ -278,7 +278,8 @@ function App() {
           api<ReportPerson[]>('/report-people'), api<Person>('/me')]);
         if (!ignore) {
           setCategories(allCategories); setPeople(allPeople); setReportPeople(reportMembers); setError('');
-          if (self.view_all_reports !== person.view_all_reports || self.name !== person.name) setPerson(self);
+          if (self.view_all_reports !== person.view_all_reports || self.name !== person.name ||
+            self.team_name !== person.team_name || self.is_admin !== person.is_admin) setPerson(self);
         }
       } catch (err) { if (!ignore) setError(message(err)); }
     };
@@ -332,7 +333,8 @@ function App() {
             <button onClick={() => void signOut()}><LogOut size={16} />退出登录</button>
           </div>}
           <button className="account-button" aria-label="账号菜单" onClick={() => setAccountOpen(value => !value)} aria-expanded={accountOpen}>
-            <span className="avatar">{person.name.slice(0, 1)}</span><span className="account-name"><strong>{person.name}</strong><small>{person.role === 'manager' ? '组长' : '组员'}</small></span>
+            <span className="avatar">{person.name.slice(0, 1)}</span><span className="account-name"><strong>{person.name}</strong>
+              <small title={person.team_name}>{person.is_admin ? '管理员' : person.role === 'manager' ? '组长' : '组员'} · {person.team_name}</small></span>
             <ChevronDown size={16} />
           </button>
         </div>
@@ -371,10 +373,10 @@ function App() {
         setHistoryDate={setHistoryDate} categories={categories} notify={setToast} openToday={() => setPage('today')} />}
       {page === 'reports' && <Suspense fallback={<Loading />}><ReportsPage key={'reports/' + refresh + '/' + person.view_all_reports} person={person} people={reportPeople} notify={setToast} /></Suspense>}
       {page === 'settings' && person.role === 'manager' && <>
-        {desktop?.manageHost && <div className="online-sync-actions host-settings-action"><button className="button secondary small" onClick={() => {
+        {Boolean(person.is_admin) && desktop?.manageHost && <div className="online-sync-actions host-settings-action"><button className="button secondary small" onClick={() => {
           void desktop.manageHost?.().then(result => { if (result.error) setError(result.error); });
         }}>汇总主机管理</button></div>}
-        <SettingsPage people={people} categories={categories} refresh={() => setRefresh(value => value + 1)} notify={setToast} />
+        <SettingsPage person={person} people={people} categories={categories} refresh={() => setRefresh(value => value + 1)} notify={setToast} />
       </>}
     </main>
     {toast && <div className="toast" role="status"><Check size={18} />{toast}</div>}

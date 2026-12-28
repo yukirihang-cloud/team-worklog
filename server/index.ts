@@ -11,11 +11,11 @@ import { version } from '../package.json';
 import { canViewTeam, dateRange, dayKey, type Person, type WorkRecord } from '../src/model';
 import { clientIdPattern, disconnectTimer, installPresence, recoverTimers, trackTimer } from './presence';
 import { exportReport, type ReportImage } from './xlsx';
-import { makeReport } from './report';
+import { makeReport, summarizeMembers } from './report';
 import {
   activeRecord, addSegment, closeSegment, colors, db, getPerson, hashPassword, instanceId, makeBackup, matchPassword,
   pausedRecords, recordDetail, recordsInRange,
-  RequestError, transaction, validateCategory, validateShare, validateTime,
+  RequestError, seedCategories, transaction, validateCategory, validateShare, validateTime,
 } from './store';
 
 const app = express();
@@ -91,7 +91,9 @@ const manager: RequestHandler = (_req, res, next) => {
 
 function authorizedRecord(id: number, person: Person, write = false) {
   const record = recordDetail(id);
-  if (record.user_id !== person.id && (write || person.role !== 'manager')) throw new RequestError(404, '找不到这条记录');
+  if (record.user_id !== person.id && (write || person.role !== 'manager' || getPerson(record.user_id)?.team_id !== person.team_id)) {
+    throw new RequestError(404, '找不到这条记录');
+  }
   return record;
 }
 
@@ -115,7 +117,7 @@ function mutate<T>(req: Request, user: Person, run: () => T): T {
 }
 
 function saveRecord(input: Input, userId: number, existing?: WorkRecord) {
-  validateCategory(input.categoryId, existing?.category_id);
+  validateCategory(input.categoryId, userId, existing?.category_id);
   let segments: z.infer<typeof timeInput>[] = [];
   if (input.mode === 'time') {
     if (!input.segments && existing && existing.segments.length > 1) {
@@ -215,7 +217,7 @@ prefix.use((req, res, next) => {
   next();
 });
 prefix.use(express.json({ limit: '64kb' }));
-const versionInfo = { app: 'team-worklog', version, instanceId, apiVersion: 3, minimumDesktopVersion: '1.0.0', minimumOfflineDesktopVersion: '1.2.0' };
+const versionInfo = { app: 'team-worklog', version, instanceId, apiVersion: 4, minimumDesktopVersion: '1.0.0', minimumOfflineDesktopVersion: '1.2.0' };
 prefix.get('/health', (_req, res) => res.json(versionInfo));
 prefix.get('/version', (_req, res) => res.json(versionInfo));
 function localHostControl(req: Request, _res: Response, next: express.NextFunction) {
@@ -243,7 +245,7 @@ prefix.post('/bootstrap', loginLimit, (req, res) => {
   }
   const userId = transaction(() => {
     if (db.prepare('SELECT 1 FROM people LIMIT 1').get()) throw new RequestError(409, '系统已经初始化');
-    return Number(db.prepare("INSERT INTO people (username,name,password,role) VALUES (?,?,?,'manager')")
+    return Number(db.prepare("INSERT INTO people (username,name,password,role,is_admin) VALUES (?,?,?,'manager',1)")
       .run(value.username, value.name, hashPassword(value.password)).lastInsertRowid);
   });
   issueSession(res, userId);
@@ -262,7 +264,11 @@ prefix.post('/login', loginLimit, (req, res) => {
 
 prefix.use(authenticated);
 prefix.get('/me', (_req, res: AuthResponse) => res.json(res.locals.person));
-prefix.get('/host-info', manager, (_req, res) => res.json({
+const administrator: RequestHandler = (_req, res, next) => {
+  if (!res.locals.person.is_admin) throw new RequestError(403, '仅系统管理员可操作');
+  next();
+};
+prefix.get('/host-info', administrator, (_req, res) => res.json({
   instanceId, version, host, port, https: Boolean(originCert),
 }));
 prefix.post('/logout', (req, res: AuthResponse) => {
@@ -285,25 +291,52 @@ prefix.post('/password', loginLimit, (req, res: AuthResponse) => {
   issueSession(res, id);
   res.sendStatus(204);
 });
-prefix.get('/categories', (_req, res) => res.json(db.prepare('SELECT * FROM categories ORDER BY enabled DESC,id').all()));
-prefix.get('/people', manager, (_req, res) => res.json(db.prepare('SELECT id,username,name,role,enabled,view_all_reports FROM people ORDER BY enabled DESC,id').all()));
+const teamName = z.string().trim().min(1, '请填写小组名称').max(40);
+const teamDirectory = `SELECT t.id,t.name,p.name AS leader,p.username,
+  (SELECT count(*) FROM people m WHERE m.team_id=t.id AND m.role='member' AND m.enabled=1) AS members
+  FROM teams t JOIN people p ON p.team_id=t.id AND p.role='manager'`;
+prefix.get('/teams', administrator, (_req, res) => res.json(db.prepare(teamDirectory + ' ORDER BY t.id,p.id').all()));
+prefix.post('/teams', administrator, (req, res) => {
+  const { name, leader } = z.object({ name: teamName, leader: identity }).parse(req.body);
+  const hash = hashPassword(leader.password);
+  const id = transaction(() => {
+    if (db.prepare('SELECT 1 FROM teams WHERE name=?').get(name)) throw new RequestError(409, '该小组名称已存在');
+    if (db.prepare('SELECT 1 FROM people WHERE username=?').get(leader.username)) throw new RequestError(409, '该账号已存在');
+    const teamId = Number(db.prepare('INSERT INTO teams(name) VALUES(?)').run(name).lastInsertRowid);
+    db.prepare("INSERT INTO people (username,name,password,role,team_id) VALUES (?,?,?,'manager',?)")
+      .run(leader.username, leader.name, hash, teamId);
+    seedCategories(teamId);
+    return teamId;
+  });
+  res.status(201).json(db.prepare(teamDirectory + ' WHERE t.id=?').get(id));
+});
+prefix.patch('/teams/:id', administrator, (req, res) => {
+  const id = idSchema.parse(req.params.id);
+  const { name } = z.object({ name: teamName }).parse(req.body);
+  if (db.prepare('SELECT 1 FROM teams WHERE name=? AND id<>?').get(name, id)) throw new RequestError(409, '该小组名称已存在');
+  if (!db.prepare('UPDATE teams SET name=? WHERE id=?').run(name, id).changes) throw new RequestError(404, '找不到该小组');
+  res.json(db.prepare(teamDirectory + ' WHERE t.id=?').get(id));
+});
+prefix.get('/categories', (_req, res) => res.json(db.prepare('SELECT * FROM categories WHERE team_id=? ORDER BY enabled DESC,id').all(res.locals.person.team_id)));
+prefix.get('/people', manager, (_req, res) => res.json(db.prepare(
+  'SELECT id,username,name,role,enabled,view_all_reports FROM people WHERE team_id=? ORDER BY enabled DESC,id').all(res.locals.person.team_id)));
 prefix.get('/report-people', (_req, res: AuthResponse) => {
   const person = res.locals.person;
-  res.json(canViewTeam(person) ? db.prepare('SELECT id,name,enabled FROM people ORDER BY enabled DESC,id').all() :
+  res.json(canViewTeam(person) ? reportPeople(person.team_id) :
     [{ id: person.id, name: person.name, enabled: person.enabled }]);
 });
 prefix.post('/people', manager, (req, res) => {
   const value = identity.extend({ viewAllReports: z.boolean().default(false) }).parse(req.body);
   if (db.prepare('SELECT 1 FROM people WHERE username=?').get(value.username)) throw new RequestError(409, '该账号已存在');
-  const inserted = db.prepare("INSERT INTO people (username,name,password,role,view_all_reports) VALUES (?,?,?,'member',?)")
-    .run(value.username, value.name, hashPassword(value.password), Number(value.viewAllReports));
+  const inserted = db.prepare("INSERT INTO people (username,name,password,role,view_all_reports,team_id) VALUES (?,?,?,'member',?,?)")
+    .run(value.username, value.name, hashPassword(value.password), Number(value.viewAllReports), res.locals.person.team_id);
   res.status(201).json(getPerson(Number(inserted.lastInsertRowid)));
 });
 prefix.patch('/people/:id', manager, (req, res) => {
   const id = idSchema.parse(req.params.id);
   const value = z.object({ name: identity.shape.name, enabled: z.boolean(), password: password.optional(), viewAllReports: z.boolean().optional() }).parse(req.body);
   const existing = getPerson(id);
-  if (!existing || existing.role !== 'member') throw new RequestError(404, '找不到可编辑的成员账号');
+  if (!existing || existing.role !== 'member' || existing.team_id !== res.locals.person.team_id) throw new RequestError(404, '找不到可编辑的成员账号');
   transaction(() => {
     db.prepare('UPDATE people SET name=?,enabled=?,password=COALESCE(?,password),view_all_reports=COALESCE(?,view_all_reports) WHERE id=?')
       .run(value.name, Number(value.enabled), value.password ? hashPassword(value.password) : null,
@@ -314,22 +347,24 @@ prefix.patch('/people/:id', manager, (req, res) => {
 });
 prefix.post('/categories', manager, (req, res) => {
   const value = categoryInput.parse(req.body);
-  if (db.prepare('SELECT 1 FROM categories WHERE name=?').get(value.name)) throw new RequestError(409, '该分类已存在');
-  const result = db.prepare('INSERT INTO categories (name,color,enabled) VALUES (?,?,?)').run(value.name, value.color, Number(value.enabled));
+  const teamId = res.locals.person.team_id;
+  if (db.prepare('SELECT 1 FROM categories WHERE team_id=? AND name=?').get(teamId, value.name)) throw new RequestError(409, '该分类已存在');
+  const result = db.prepare('INSERT INTO categories (team_id,name,color,enabled) VALUES (?,?,?,?)').run(teamId, value.name, value.color, Number(value.enabled));
   res.status(201).json(db.prepare('SELECT * FROM categories WHERE id=?').get(result.lastInsertRowid));
 });
 prefix.put('/categories/:id', manager, (req, res) => {
   const id = idSchema.parse(req.params.id);
   const value = categoryInput.parse(req.body);
-  if (db.prepare('SELECT 1 FROM categories WHERE name=? AND id<>?').get(value.name, id)) throw new RequestError(409, '该分类已存在');
-  const result = db.prepare('UPDATE categories SET name=?,color=?,enabled=? WHERE id=?').run(value.name, value.color, Number(value.enabled), id);
+  const teamId = res.locals.person.team_id;
+  if (db.prepare('SELECT 1 FROM categories WHERE team_id=? AND name=? AND id<>?').get(teamId, value.name, id)) throw new RequestError(409, '该分类已存在');
+  const result = db.prepare('UPDATE categories SET name=?,color=?,enabled=? WHERE id=? AND team_id=?').run(value.name, value.color, Number(value.enabled), id, teamId);
   if (!result.changes) throw new RequestError(404, '找不到该分类');
   res.json(db.prepare('SELECT * FROM categories WHERE id=?').get(id));
 });
 prefix.get('/records', (req, res: AuthResponse) => {
   const date = z.iso.date().parse(req.query.day ?? dayKey());
   const userId = res.locals.person.id;
-  const records = recordsInRange(date, date, userId);
+  const records = recordsInRange(date, date, res.locals.person.team_id, userId);
   const report = makeReport(records, date, date);
   const displayed = new Set(report.rows.map(row => row.recordId));
   res.json({ active: activeRecord(userId), paused: pausedRecords(userId),
@@ -351,7 +386,7 @@ prefix.post('/timer/start', (req, res: AuthResponse) => {
   const value = recordMeta.extend({ switchFrom: z.number().int().positive().optional(), clientId: clientIdSchema }).parse(req.body);
   const userId = res.locals.person.id;
   const record = mutate(req, res.locals.person, () => {
-    validateCategory(value.categoryId);
+    validateCategory(value.categoryId, userId);
     const now = Date.now();
     finishForSwitch(userId, value.switchFrom, now);
     const inserted = db.prepare("INSERT INTO records (user_id,category_id,title,notes,mode,start_ms) VALUES (?,?,?,?,'time',?)")
@@ -466,16 +501,22 @@ prefix.put('/screenshots/:id', upload.single('image'), (req, res: AuthResponse) 
 prefix.delete('/screenshots/:id', (req, res: AuthResponse) =>
   updateScreenshot(idSchema.parse(req.params.id), res.locals.person, req, res, 'delete'));
 
+function reportPeople(teamId: number) {
+  return db.prepare('SELECT id,name,enabled FROM people WHERE team_id=? ORDER BY enabled DESC,id').all(teamId) as unknown as import('../src/model').ReportPerson[];
+}
+
 function reportFor(req: Request, person: Person) {
   const query = z.object({ period: z.enum(['day', 'week', 'month']), date: z.iso.date(), member: z.union([z.literal('all'), idSchema]).optional() }).parse(req.query);
   let userId: number | undefined = person.id;
   if (query.member && query.member !== person.id) {
     if (!canViewTeam(person)) throw new RequestError(403, '没有查看其他组员统计的权限');
     userId = query.member === 'all' ? undefined : query.member;
-    if (userId && !getPerson(userId)) throw new RequestError(404, '找不到该成员');
+    if (userId && getPerson(userId)?.team_id !== person.team_id) throw new RequestError(404, '找不到该成员');
   }
   const { from, to } = dateRange(query.period, query.date);
-  const report = makeReport(recordsInRange(from, to, userId), from, to);
+  const records = recordsInRange(from, to, person.team_id, userId);
+  const report = makeReport(records, from, to);
+  if (userId === undefined) report.members = summarizeMembers(report, reportPeople(person.team_id), records);
   if (person.role !== 'manager') for (const row of report.rows) if (row.userId !== person.id) row.notes = '';
   return report;
 }
@@ -501,8 +542,8 @@ prefix.get('/reports/export', async (req, res: AuthResponse) => {
       }
     }
   }
-  const buffer = await exportReport(report, includeImages ? images : undefined);
-  const name = '工作报表_' + report.from + '_' + report.to + '.xlsx';
+  const buffer = await exportReport(report, includeImages ? images : undefined, res.locals.person.team_name);
+  const name = res.locals.person.team_name + '_工作报表_' + report.from + '_' + report.to + '.xlsx';
   res.set('Content-Disposition', "attachment; filename*=UTF-8''" + encodeURIComponent(name));
   res.type('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet').send(buffer);
 });
